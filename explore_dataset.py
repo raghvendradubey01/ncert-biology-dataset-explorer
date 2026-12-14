@@ -31,7 +31,24 @@ def extract_page(path, index):
 
 def inspect(manifest_path, pages_path, pdf_root, expected_pdfs, expected_pages):
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    docs = manifest.get("documents", [])
+    docs = manifest.get("documents", []) if isinstance(manifest, dict) else manifest
+    # Accept both the canonical project manifest and the simpler uploaded manifest.
+    if docs and "document_id" not in docs[0]:
+        normalized = []
+        for item in docs:
+            source = item.get("source_url", "")
+            document_id = Path(source.split("?")[0]).stem
+            class_no = item.get("class")
+            folder = f"Class_{class_no}/Biology"
+            normalized.append({
+                "document_id": document_id,
+                "class": class_no,
+                "chapter_title": item.get("chapter_name", item.get("chapter_title", "")),
+                "pdf_filename": item.get("file_name", item.get("pdf_filename", "")),
+                "relative_path": str(Path(folder) / item.get("file_name", "")),
+                "physical_page_count": item.get("physical_page_count"),
+            })
+        docs = normalized
     pages = read_jsonl(pages_path)
     doc_ids = {d.get("document_id") for d in docs}
     ids = [str(p.get("page_id") or "") for p in pages]
@@ -61,13 +78,16 @@ def inspect(manifest_path, pages_path, pdf_root, expected_pdfs, expected_pages):
                     path = pdf_root.joinpath(*parts[1:])
                 if not path.is_file():
                     path = pdf_root / Path(rel).name
+            expected = d.get("physical_page_count")
             item = {"document_id": d.get("document_id"), "class": d.get("class"), "path": str(path),
-                    "exists": path.is_file(), "expected_pages": int(d.get("physical_page_count") or 0),
+                    "exists": path.is_file(), "expected_pages": int(expected) if expected is not None else None,
                     "actual_pages": None, "matches": None}
             if path.is_file():
                 actual, _ = extract_page(path, 0)
                 item["actual_pages"] = actual
-                item["matches"] = actual == item["expected_pages"]
+                item["matches"] = (actual == item["expected_pages"]) if item["expected_pages"] is not None else None
+                if item["expected_pages"] is None:
+                    item["expected_pages"] = actual
                 class_key = str(d.get("class"))
                 if class_key not in sampled_classes and len(samples) < 2:
                     sample = next((p for p in pages if p.get("document_id") == d.get("document_id")
@@ -78,11 +98,13 @@ def inspect(manifest_path, pages_path, pdf_root, expected_pdfs, expected_pages):
                     _, preview = extract_page(path, physical_number - 1)
                     sampled_classes.add(class_key)
                     samples.append({"document_id": d.get("document_id"), "class": d.get("class"),
-                                    "chapter": d.get("chapter_title"), "page": physical_number,
+                                    "chapter": d.get("chapter_title", d.get("chapter_name", "")), "page": physical_number,
                                     "page_id": sample.get("page_id") if sample else None,
                                     "text_characters": len(preview), "text_preview": preview[:1000]})
             pdf_checks.append(item)
     declared_total = sum(int(d.get("physical_page_count") or 0) for d in docs)
+    if not declared_total and pdf_checks:
+        declared_total = sum(int(x.get("actual_pages") or 0) for x in pdf_checks)
     unique_ids = len({x for x in ids if x})
     result = {
         "corpus_version": manifest.get("corpus_version"),
