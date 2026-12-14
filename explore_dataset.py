@@ -65,13 +65,21 @@ def inspect(manifest_path, pages_path, pdf_root, expected_pdfs, expected_pages):
                     "exists": path.is_file(), "expected_pages": int(d.get("physical_page_count") or 0),
                     "actual_pages": None, "matches": None}
             if path.is_file():
-                actual, preview = extract_page(path, 0)
+                actual, _ = extract_page(path, 0)
                 item["actual_pages"] = actual
                 item["matches"] = actual == item["expected_pages"]
-                if str(d.get("class")) not in sampled_classes and len(samples) < 2:
-                    sampled_classes.add(str(d.get("class")))
+                class_key = str(d.get("class"))
+                if class_key not in sampled_classes and len(samples) < 2:
+                    sample = next((p for p in pages if p.get("document_id") == d.get("document_id")
+                                   and p.get("physical_page_number") == 2), None)
+                    if sample is None:
+                        sample = next((p for p in pages if p.get("document_id") == d.get("document_id")), None)
+                    physical_number = int(sample.get("physical_page_number", 1)) if sample else 1
+                    _, preview = extract_page(path, physical_number - 1)
+                    sampled_classes.add(class_key)
                     samples.append({"document_id": d.get("document_id"), "class": d.get("class"),
-                                    "chapter": d.get("chapter_title"), "page": 1,
+                                    "chapter": d.get("chapter_title"), "page": physical_number,
+                                    "page_id": sample.get("page_id") if sample else None,
                                     "text_characters": len(preview), "text_preview": preview[:1000]})
             pdf_checks.append(item)
     declared_total = sum(int(d.get("physical_page_count") or 0) for d in docs)
@@ -116,7 +124,8 @@ def to_markdown(r):
         out.append("No PDF text extracted. Supply the dataset directory using --pdf-root.")
     for x in r["sample_pages"]:
         preview = x["text_preview"].replace("\n", " ").strip()
-        out += [f"### Class {x['class']} — {x['chapter']} ({x['document_id']}, page {x['page']})",
+        out += [f"### Class {x['class']} — {x['chapter']} ({x['document_id']}, physical page {x['page']})",
+                f"- Page ID: {x.get('page_id')}",
                 f"- Extracted text characters: {x['text_characters']}",
                 f"- Preview: {preview[:500] if preview else 'No selectable text; page may be image-based.'}", ""]
     out += ["## Overall checks", "", f"- PDF count: {'PASS' if s['pdf_count_pass'] else 'CHECK'}",
