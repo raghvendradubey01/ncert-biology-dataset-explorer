@@ -50,12 +50,17 @@ def inspect(manifest_path, pages_path, pdf_root, expected_pdfs, expected_pages):
         if any(not isinstance(n, int) or n < 1 for n in nums) or len(nums) != len(set(nums)) or set(nums) != set(range(1, len(nums) + 1)):
             numbering_issues.append({"document_id": doc_id, "page_numbers": nums})
     pdf_checks, samples = [], []
+    sampled_classes = set()
     if pdf_root:
         for d in docs:
             rel = d.get("relative_path") or d.get("pdf_filename") or ""
             path = pdf_root / rel
             if not path.is_file():
-                path = pdf_root / Path(rel).name
+                parts = Path(rel).parts
+                if parts and parts[0] == "NCERT_RAG_DATA":
+                    path = pdf_root.joinpath(*parts[1:])
+                if not path.is_file():
+                    path = pdf_root / Path(rel).name
             item = {"document_id": d.get("document_id"), "class": d.get("class"), "path": str(path),
                     "exists": path.is_file(), "expected_pages": int(d.get("physical_page_count") or 0),
                     "actual_pages": None, "matches": None}
@@ -63,7 +68,8 @@ def inspect(manifest_path, pages_path, pdf_root, expected_pdfs, expected_pages):
                 actual, preview = extract_page(path, 0)
                 item["actual_pages"] = actual
                 item["matches"] = actual == item["expected_pages"]
-                if len(samples) < 2:
+                if str(d.get("class")) not in sampled_classes and len(samples) < 2:
+                    sampled_classes.add(str(d.get("class")))
                     samples.append({"document_id": d.get("document_id"), "class": d.get("class"),
                                     "chapter": d.get("chapter_title"), "page": 1,
                                     "text_characters": len(preview), "text_preview": preview[:1000]})
